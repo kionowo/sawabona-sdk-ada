@@ -1,0 +1,7 @@
+build/
+*.o
+*.ali
+
+# Copied from sawabona-sdk-c by `make header`. The C SDK's header is the only
+# source; a committed copy is how this one went stale.
+include/sawabona.h
