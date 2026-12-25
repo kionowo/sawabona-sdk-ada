@@ -4,12 +4,45 @@
 # binds the shared proof kernel through libsawabona_proof_ffi. Reusing the C
 # client keeps the proof + HTTP + cache logic single-sourced.
 
+# The C SDK checkout this one wraps, and the C SDK release it is built and
+# shipped with: the release archives carry that C SDK's library and headers.
 C_SDK_DIR        ?= ../sawabona-sdk-c
+C_SDK_VERSION    ?= 0.1.0
+SDK_VERSION      := $(shell cat VERSION)
+
+# Where the proof kernel comes from, FFI_FROM:
+#   release (default)  the prebuilt sawabona-proof-ffi-v$(FFI_VERSION) release,
+#                      fetched and checked by scripts/fetch-ffi.sh into
+#                      $(FFI_PREFIX) (third_party/sawabona-proof-ffi)
+#   local              an already extracted release archive at $(FFI_PREFIX),
+#                      used as it is
+#   engine             built with cargo from the `sawabona` checkout at
+#                      $(SAWABONA_FFI_DIR), as before the kernel was released
+# The C SDK is built against the same kernel.
+FFI_VERSION      ?= 0.1.0
+FFI_FROM         ?= release
+FFI_PREFIX       ?= third_party/sawabona-proof-ffi
+# The engine checkout. The tests read the conformance vectors and the offline
+# token KAT from it whatever FFI_FROM says; FFI_FROM=engine also builds the
+# kernel there.
 SAWABONA_FFI_DIR ?= ../sawabona
+ifeq ($(FFI_FROM),engine)
 # The engine's own target directory: its dependencies are already compiled
 # there, and /tmp is often a small tmpfs that a Rust build fills.
 FFI_TARGET       ?= $(abspath $(SAWABONA_FFI_DIR))/target
 FFI_LIBDIR       ?= $(FFI_TARGET)/release
+FFI_INCDIR       ?= $(SAWABONA_FFI_DIR)/sawabona-proof-ffi/include
+C_SDK_FFI        := FFI_FROM=engine FFI_TARGET=$(FFI_TARGET)
+else ifneq ($(filter release local,$(FFI_FROM)),)
+FFI_LIBDIR       ?= $(abspath $(FFI_PREFIX))/lib
+FFI_INCDIR       ?= $(abspath $(FFI_PREFIX))/include
+# The kernel this repository fetched, handed to the C SDK as it is.
+C_SDK_FFI        := FFI_FROM=local FFI_PREFIX=$(abspath $(FFI_PREFIX))
+else
+$(error FFI_FROM must be release, local or engine, not '$(FFI_FROM)')
+endif
+C_SDK_MAKE := $(MAKE) -C $(C_SDK_DIR) $(C_SDK_FFI) FFI_LIBDIR=$(FFI_LIBDIR) \
+    FFI_INCDIR=$(abspath $(FFI_INCDIR)) SAWABONA_FFI_DIR=$(abspath $(SAWABONA_FFI_DIR))
 
 GNATMAKE   ?= gnatmake
 CC         ?= cc
@@ -26,12 +59,19 @@ HEADER := include/sawabona.h
 # GCC 12's ASan can spin forever under this kernel's high mmap ASLR entropy, so ASan binaries run with ASLR off where setarch allows it.
 ASAN_RUN := $(shell setarch $$(uname -m) -R true >/dev/null 2>&1 && echo "setarch $$(uname -m) -R")
 
-.PHONY: c-sdk header check-header test test-offline test-replay test-transplant test-url test-transport test-leak test-revocation smoke check clean
+.PHONY: ffi c-sdk dist consumer-smoke header check-header test test-offline test-replay test-transplant test-url test-transport test-leak test-revocation smoke check clean
 
-# Build the C SDK (which builds the kernel C ABI too).
-c-sdk:
-	$(MAKE) -C $(C_SDK_DIR) ffi
-	$(MAKE) -C $(C_SDK_DIR)
+# Get the kernel C ABI: the checked release archive by default (the C SDK
+# then copies its header), or a cargo build in the sawabona repository.
+ffi:
+ifeq ($(FFI_FROM),release)
+	scripts/fetch-ffi.sh $(FFI_VERSION) $(FFI_PREFIX)
+endif
+
+# Build the C SDK against that kernel.
+c-sdk: ffi
+	$(C_SDK_MAKE) ffi
+	$(C_SDK_MAKE)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -178,5 +218,17 @@ test-leak: c-sdk | $(BUILD)
 # Full gate: the SDK links clean for a real consumer AND the drift tests pass.
 check: smoke test test-leak check-header
 
+# The release archive for this machine, under dist/: this package's Ada
+# sources and a GPR project file, the C SDK's static library and headers (from
+# $(C_SDK_DIR), which must be at release $(C_SDK_VERSION)), and the kernel's
+# header and libraries. Packs the fetched release kernel only.
+dist: c-sdk header
+	scripts/package.sh $(SDK_VERSION) $(C_SDK_VERSION) $(C_SDK_DIR) $(FFI_PREFIX)
+
+# Extracts the archive in a clean directory and builds examples/ against it
+# with gprbuild, the command the README gives.
+consumer-smoke:
+	scripts/consumer-smoke.sh dist/sawabona-sdk-ada-$(SDK_VERSION)-*.tar.gz
+
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) dist

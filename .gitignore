@@ -5,3 +5,10 @@ build/
 # Copied from sawabona-sdk-c by `make header`. The C SDK's header is the only
 # source; a committed copy is how this one went stale.
 include/sawabona.h
+
+# The prebuilt kernel, fetched by scripts/fetch-ffi.sh; only its SHA256SUMS pin
+# in third_party/ is committed.
+third_party/sawabona-proof-ffi/
+third_party/.fetch-ffi.*
+# Release archives (make dist)
+dist/

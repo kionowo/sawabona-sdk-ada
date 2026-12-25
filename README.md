@@ -8,38 +8,147 @@ client keeps the proof + HTTP + cache logic single-sourced — the geometric pro
 is byte-identical to every other SDK — while this package exposes Ada types
 (`Unbounded_String`, vectors, exceptions).
 
-## Requirements
+## Install from the release archive
 
-- GNAT (FSF or GNAT Pro), `gnatmake`.
-- A C compiler, `pkg-config`, and a Rust toolchain (`cargo`), with which `make`
-  builds the kernel's C ABI.
-- The [C SDK](https://github.com/kionowo/sawabona-sdk-c) static library and its dependencies
-  (`libsawabona_proof_ffi`, libcurl, cJSON, libsodium).
+Each [GitHub release](https://github.com/kionowo/sawabona-sdk-ada/releases)
+carries one archive per platform, `sawabona-sdk-ada-<version>-<target>.tar.gz`,
+and a `SHA256SUMS` over all of them. An archive is self-contained: a GPR
+project file, this package's Ada sources, **the C SDK it was checked against**
+(header and static library), and the proof kernel's header with its shared and
+static libraries (the
+[`sawabona-proof-ffi`](https://github.com/kionowo/sawabona/releases/tag/sawabona-proof-ffi-v0.1.0)
+release, as published). No separate C SDK download is needed: the Ada records
+mirror the C SDK's structs field for field, so the package ships with the
+version they were checked against. The Ada sources are compiled by your own
+GNAT; nothing compiler-specific (`.ali`, `.o`) is shipped.
 
-## Getting the source
+It needs GNAT and gprbuild, and three system libraries at build and run time:
+libcurl, cJSON and libsodium. On Debian/Ubuntu:
 
-It is not on any package registry. This SDK is a facade over the C SDK, which binds
-the proof kernel built from the engine's repository. All three are checked out side by side —
-the Makefile looks for `../sawabona-sdk-c` and `../sawabona`:
+```sh
+sudo apt-get install gnat gprbuild libcurl4-openssl-dev libcjson-dev libsodium-dev
+```
+
+Download, check, extract:
+
+```sh
+V=0.1.0
+T=x86_64-unknown-linux-gnu        # or aarch64-unknown-linux-gnu
+curl -fLO https://github.com/kionowo/sawabona-sdk-ada/releases/download/v$V/sawabona-sdk-ada-$V-$T.tar.gz
+curl -fLO https://github.com/kionowo/sawabona-sdk-ada/releases/download/v$V/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf sawabona-sdk-ada-$V-$T.tar.gz
+SDK=$PWD/sawabona-sdk-ada-$V-$T
+```
+
+```
+sawabona-sdk-ada-<version>-<target>/
+  sawabona.gpr                       with "sawabona.gpr"; in your project
+  src/sawabona.ads, .adb             this package
+  src/sawabona_proof_ffi.ads, .adb   the raw proof entry point
+  include/sawabona.h                 the C SDK's header
+  include/sawabona_proof.h           the kernel's header
+  lib/libsawabona.a                  the C SDK (static)
+  lib/libsawabona_proof_ffi.so       the kernel, shared
+  lib/libsawabona_proof_ffi.a        the kernel, static
+  lib/native-static-libs.txt         system libraries the static kernel needs
+  examples/                          sawabona_smoke.adb and smoke.gpr
+  LICENSE  NOTICE  README.md  RELEASE-NOTES.md  BUILD-INFO
+```
+
+Build with gprbuild. In your project file:
+
+```ada
+with "sawabona.gpr";
+
+project App is
+   for Source_Dirs use ("src");
+   for Object_Dir use "obj";
+   for Main use ("app.adb");
+end App;
+```
+
+```sh
+export GPR_PROJECT_PATH=$SDK
+gprbuild -p -P app.gpr
+```
+
+`sawabona.gpr` compiles the SDK's sources into `obj/` inside the extracted
+directory; pass `-XSAWABONA_OBJ_DIR=<dir>` (or gprbuild's
+`--relocate-build-tree`) to keep the archive's tree untouched. Its linker
+options add the C SDK's library, the kernel, `-lcurl -lcjson -lsodium` to
+every executable that `with`s it.
+
+`examples/smoke.gpr` builds `examples/sawabona_smoke.adb` that way. It needs
+no network and no licence: it checks the kernel's golden proof and the
+signed-entitlement known answer, and constructs a client for the hosted
+engine. The release workflow runs exactly this command against every archive
+before publishing it.
+
+**Shared or static kernel.** By default the kernel's shared library is linked,
+with an rpath to the archive's `lib/`, so the program runs in place. A program
+shipped elsewhere carries `libsawabona_proof_ffi.so` beside it, or links the
+static kernel and the system libraries it needs with
+`-XSAWABONA_KERNEL=static`.
+
+**Alire.** The SDK is not in the Alire index for 0.1.0. Publishing it there
+(an `alire.toml` manifest and a pull request to the community index) is a
+follow-up, not part of this release. A crate would also have to provide the C
+SDK's and the kernel's libraries, which this archive carries prebuilt.
+
+## Supported platforms
+
+| Platform | 0.1.0 |
+|---|---|
+| Linux x86_64, glibc (`x86_64-unknown-linux-gnu`) | release archive; built and tested on Ubuntu 24.04 (its `gnat` and `gprbuild` packages) |
+| Linux arm64, glibc (`aarch64-unknown-linux-gnu`) | release archive; built and tested on Ubuntu 24.04 (its `gnat` and `gprbuild` packages) |
+| macOS | no archive: the C SDK under this package has no macOS release (its test suite relies on GNU ld's `--wrap` and on LeakSanitizer, which Apple's toolchain does not provide). |
+| Windows | no archive: the C SDK under this package does not build with MSVC (it uses POSIX interfaces: `unistd.h`, `pthread`, `flock`, `mkstemp`, `arpa/inet.h`). |
+
+The kernel itself loads on glibc 2.28 and later (its release notes give the
+floors); the C SDK's static library is compiled on Ubuntu 24.04 and has not
+been tested against an older glibc. musl (Alpine) is not supported.
+
+## Building from a checkout
+
+GNAT (FSF or GNAT Pro) with `gnatmake`, a C compiler, `pkg-config`, the three
+libraries above, `curl` and `sha256sum`; gprbuild for `make consumer-smoke`.
+This SDK is a facade over the C SDK, and the conformance vectors and the
+offline token KAT the tests read live in the engine's repository; all three
+are checked out side by side, and the Makefile looks for `../sawabona-sdk-c`
+and `../sawabona`:
 
 ```sh
 git clone https://github.com/kionowo/sawabona.git
-git clone https://github.com/kionowo/sawabona-sdk-c.git
+git clone --branch v0.1.0 https://github.com/kionowo/sawabona-sdk-c.git
 git clone https://github.com/kionowo/sawabona-sdk-ada.git
 cd sawabona-sdk-ada
-```
-
-Cloned alone, `make` stops at the missing `../sawabona-sdk-c`; with the C SDK beside it but not the engine, at `cd: can't cd to ../sawabona`. With them elsewhere, pass `C_SDK_DIR=` and `SAWABONA_FFI_DIR=` to `make`.
-
-## Build & test
-
-```sh
 make check    # smoke + test + the AddressSanitizer leak test + the header check
 make smoke    # consumer-link smoke test only (links WITHOUT any test object)
-make test     # builds the C SDK + kernel C ABI, then runs the Ada suites (KAT/ABI, replay, transplant, revocation, server URL, transport, offline token)
+make test     # fetch the released kernel, build the C SDK against it, then run the Ada suites (KAT/ABI, replay, transplant, revocation, server URL, transport, offline token)
+make test-conformance   # the shared conformance vectors
+make dist     # the release archive for this machine, under dist/
+make consumer-smoke     # build examples/ against that archive with gprbuild, from a clean directory
 ```
 
-Override `C_SDK_DIR`, `SAWABONA_FFI_DIR`, `FFI_TARGET` if your checkout differs.
+`make ffi` (run by every target that builds the C SDK) runs
+`scripts/fetch-ffi.sh 0.1.0`: it downloads the `sawabona-proof-ffi` archive
+for this machine from the engine's release, checks that the release's
+`SHA256SUMS` is the copy pinned in
+`third_party/sawabona-proof-ffi-0.1.0.SHA256SUMS` and that the archive matches
+it, and extracts it to `third_party/sawabona-proof-ffi/`. The C SDK is then
+built against that same kernel (`FFI_FROM=local` in its Makefile).
+
+Where the kernel comes from is `FFI_FROM`:
+
+- `release` (default): as above. `FFI_VERSION` picks the release.
+- `local`: an archive already extracted at `FFI_PREFIX`, used as it is.
+- `engine`: built with cargo in the engine checkout, as before the kernel was
+  released, so a Rust toolchain: `make check FFI_FROM=engine`.
+
+With the C SDK or the engine elsewhere, pass `C_SDK_DIR=` and
+`SAWABONA_FFI_DIR=` to `make`. `make dist` packs the C SDK found at
+`C_SDK_DIR` and refuses one whose `VERSION` is not `C_SDK_VERSION` (0.1.0).
 
 `make test-leak` (AddressSanitizer) runs under `setarch -R`, which turns
 address randomisation off, when `setarch` works on the machine. GCC 12's
@@ -243,6 +352,15 @@ refusal.
 
 `Invalidate_Cache (C)` drops the licence the same way. It raises
 `Sawabona_Error` when a file stayed on disk; the licence is dropped either way.
+
+## Related SDKs
+
+Nine languages share the same kernel and surface; the list is in the engine's
+[SDK index](https://docs.sawabona.dev/SDKS/). The Python, Rust and TypeScript
+SDKs are on PyPI, crates.io and npm. The C, C++ and Ada SDKs are release
+archives on GitHub: this one and the [C++ SDK](https://github.com/kionowo/sawabona-sdk-cpp)
+wrap the [C SDK](https://github.com/kionowo/sawabona-sdk-c), and their
+archives carry it.
 
 ## License
 

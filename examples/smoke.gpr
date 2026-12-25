@@ -1,0 +1,9 @@
+--  GPR_PROJECT_PATH=/path/to/sawabona-sdk-ada-<version>-<target> gprbuild -P smoke.gpr
+--  ./obj/sawabona_smoke
+with "sawabona.gpr";
+
+project Smoke is
+   for Source_Dirs use (".");
+   for Object_Dir use "obj";
+   for Main use ("sawabona_smoke.adb");
+end Smoke;

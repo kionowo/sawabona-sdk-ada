@@ -1,0 +1,50 @@
+--  Sawabona Ada SDK @VERSION@, from an extracted release archive.
+--
+--  In your project:   with "sawabona.gpr";
+--  and build with this directory on GPR_PROJECT_PATH:
+--
+--     GPR_PROJECT_PATH=/path/to/sawabona-sdk-ada-@VERSION@-<target> gprbuild -P app.gpr
+--
+--  The Ada sources in src/ are compiled by your GNAT, into obj/ here by
+--  default (-XSAWABONA_OBJ_DIR=<dir> to put them elsewhere, or gprbuild's
+--  --relocate-build-tree). Your executables link the C SDK's static library
+--  shipped in lib/, the kernel, and libcurl, cJSON and libsodium from the
+--  system.
+--
+--  -XSAWABONA_KERNEL=shared (default): the kernel's shared library, with an
+--  rpath to lib/ here; a program shipped elsewhere carries
+--  libsawabona_proof_ffi beside it.
+--  -XSAWABONA_KERNEL=static: the kernel's static library and the system
+--  libraries it needs; nothing to carry.
+
+project Sawabona is
+
+   for Languages use ("Ada");
+   for Source_Dirs use ("src");
+   for Object_Dir use external ("SAWABONA_OBJ_DIR", "obj");
+
+   type Kernel_Kind is ("shared", "static");
+   Kernel : Kernel_Kind := external ("SAWABONA_KERNEL", "shared");
+
+   Lib := Project'Project_Dir & "lib";
+
+   package Compiler is
+      for Default_Switches ("Ada") use ("-O2");
+   end Compiler;
+
+   package Linker is
+      case Kernel is
+         when "shared" =>
+            for Linker_Options use
+              (Lib & "/libsawabona.a",
+               "-L" & Lib, "-lsawabona_proof_ffi", "-Wl,-rpath," & Lib,
+               "-lcurl", "-lcjson", "-lsodium");
+         when "static" =>
+            for Linker_Options use
+              (Lib & "/libsawabona.a", Lib & "/libsawabona_proof_ffi.a",
+               "-lcurl", "-lcjson", "-lsodium",
+               @NATIVE_STATIC_LIBS@);
+      end case;
+   end Linker;
+
+end Sawabona;
